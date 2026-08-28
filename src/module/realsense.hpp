@@ -595,10 +595,21 @@ public:
       // is opt-in to preserve the historical behavior of returning the raw
       // unaligned streams.
       if (config_->align_color_depth) {
-        // librealsense's align filter is stateful; keep one per thread to
-        // avoid reallocating internal buffers on every call.
-        static thread_local rs2::align align_to_color(RS2_STREAM_COLOR);
-        fs = align_to_color.process(fs);
+        // librealsense's rs2::align is stateful and must not be shared across
+        // devices/pipelines (IntelRealSense/librealsense#10565). A thread_local
+        // aligner here caused left/right cams in the same module process to
+        // corrupt each other's depth→color warp (vino3: left Y bias with
+        // align on). Use the per-device aligner from createDevice.
+        if (not device_) {
+          VIAM_RESOURCE_LOG(error)
+              << "[get_images] no device available for align_color_depth";
+          throw std::runtime_error("no device available");
+        }
+        auto my_dev = device_->synchronize();
+        if (not my_dev->align) {
+          throw std::runtime_error("align filter not initialized");
+        }
+        fs = my_dev->align->process(fs);
       }
 
       std::vector<sensors::SensorType> sensors = config_->sensors;
